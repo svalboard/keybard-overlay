@@ -1,0 +1,45 @@
+Keybard Overlay for Linux: test build
+=====================================
+
+This is a test build for x86-64 Linux, not a release. It has no automatic updates.
+Quit the Python Keybard Overlay (Keybard Host) before starting this one.
+
+Two packages, the same program:
+
+  .deb       Debian, Ubuntu 22.04 or newer, Mint, Pop!_OS and the like.
+             Install:  sudo apt install ./keybard-overlay_*.deb
+             It installs the Svalboard udev rule for you.
+
+  .AppImage  Any other distribution. Make it executable and run it:
+             chmod +x Keybard*.AppImage
+             ./Keybard*.AppImage
+             If it says FUSE is missing, install libfuse2 (or fuse-libs),
+             or run it with --appimage-extract-and-run.
+
+The udev rule (AppImage only)
+-----------------------------
+Without it the Overlay can't open the board unless it runs as root. Install it once:
+
+  sudo cp 60-svalboard.rules /etc/udev/rules.d/
+  sudo udevadm control --reload-rules
+  sudo udevadm trigger
+
+Then unplug the board and plug it in again. (60-svalboard.rules comes with this build.)
+
+Wayland
+-------
+On a Wayland desktop the Overlay runs through XWayland, because Wayland lets no app keep
+a window above other windows. It does this by itself. To try native Wayland instead, start
+it with GDK_BACKEND=wayland set; the overlay will then probably not stay on top.
+
+If the overlay window is blank or black, try starting it with
+WEBKIT_DISABLE_DMABUF_RENDERER=1 set, and tell us which graphics card you have.
+
+What to report
+--------------
+Your distribution and desktop (GNOME, KDE, sway...), X11 or Wayland, and the output of:
+
+  keybard-overlay --diagnose          (the .deb)
+  ./Keybard*.AppImage --diagnose      (the AppImage)
+
+and the log: ~/.local/share/Keybard Host/overlay.log

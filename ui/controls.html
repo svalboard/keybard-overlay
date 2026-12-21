@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src ipc: http://ipc.localhost">
+<title>Keybard · Overlay controls</title>
+<style>
+  /* Everything is sized from the window, never in fixed pixels: Windows' Text size setting
+     scales pages in the web view but not the window, so a 24 px button would be taller than
+     its 24 px window and lose its bottom edge. */
+  html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; user-select: none; }
+  body { display: flex; gap: 2.4390vw; } /* 4 px of 164 */
+  button {
+    box-sizing: border-box; flex: 1 1 0; min-width: 0; height: 100%; padding: 0; margin: 0;
+    color: #eee; background: #303436; border: 1px solid #666; border-radius: 2px;
+    display: flex; align-items: center; justify-content: center; touch-action: none;
+  }
+  button:hover { background: #505456; }
+  button:disabled { opacity: .45; }
+  button:focus-visible { outline: 2px solid #8ce4d3; outline-offset: -2px; }
+  svg { height: 66.7%; width: auto; aspect-ratio: 1; fill: none; stroke: #eee; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+  #move svg { height: 83.3%; }
+  #move { cursor: move; }
+  #resize { cursor: nesw-resize; }
+</style>
+</head>
+<body>
+<button id="move" title="Drag overlay" aria-label="Drag overlay">
+  <svg viewBox="0 0 16 16"><path d="M8 1v14M1 8h14M6.4 2.6 8 1l1.6 1.6M6.4 13.4 8 15l1.6-1.6M2.6 6.4 1 8l1.6 1.6M13.4 6.4 15 8l-1.6 1.6"/></svg>
+</button>
+<button id="resize" title="Drag to resize overlay" aria-label="Resize overlay">
+  <svg viewBox="0 0 16 16"><path d="M2 14 14 2M9 2h5v5M2 9v5h5"/></svg>
+</button>
+<button id="reload" title="Reload" aria-label="Reload board layout">
+  <!-- A circular arrow, open at the upper right, its head turning clockwise. -->
+  <svg viewBox="0 0 16 16"><path d="M13 8A5 5 0 1 1 10.5 3.67"/><path d="M12.75 4.97 11.65 1.68 9.35 5.66Z" style="fill:#eee;stroke:none"/></svg>
+</button>
+<button id="collapse" title="Collapse overlay" aria-label="Collapse overlay">
+  <svg viewBox="0 0 16 16"><path id="collapse-icon" d="M3 12h10"/></svg>
+</button>
+<button id="more" title="Overlay controls" aria-label="Overlay controls">
+  <svg viewBox="0 0 16 16" style="fill:#eee;stroke:none"><circle cx="3" cy="8" r="1.2"/><circle cx="8" cy="8" r="1.2"/><circle cx="13" cy="8" r="1.2"/></svg>
+</button>
+<button id="close" title="Close overlay" aria-label="Close overlay">
+  <svg viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></svg>
+</button>
+<script>
+  // The only channel to the app: one command with named actions. The overlay page itself
+  // (served over loopback) has no such channel.
+  // `at` is where the pointer is, in device pixels. The app reads the real pointer itself
+  // and uses this only in test runs, where the pointer is synthetic and the real one must not move.
+  const send = (action, e) => window.__TAURI_INTERNALS__.invoke('controls', { action,
+    at: e ? [e.screenX * devicePixelRatio, e.screenY * devicePixelRatio] : null }).catch(() => {});
+
+  // A grip: the app follows the mouse pointer itself between down and up. The page only
+  // says when the pointer moved, at most about 60 times a second.
+  function grip(id, name) {
+    const button = document.getElementById(id);
+    let held = false, queued = false, last = null, sent = 0;
+    button.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 || button.disabled) return;
+      held = true;
+      try { button.setPointerCapture(e.pointerId); } catch (_) { /* a synthetic pointer has no capture */ }
+      send(name + '-start', e);
+    });
+    // On the window too, so a drag keeps going when the pointer leaves the grip.
+    window.addEventListener('pointermove', (e) => {
+      if (!held) return;
+      last = e;
+      if (queued) return;
+      queued = true;
+      // A timer, not an animation frame: frames stop while the window is covered or off-screen.
+      setTimeout(() => { queued = false; sent = performance.now(); if (held) send(name + '-move', last); },
+        Math.max(0, 16 - (performance.now() - sent)));
+    });
+    const end = (e) => { if (held) { held = false; send(name + '-move', e); send(name + '-end', e); } };
+    window.addEventListener('pointerup', end);
+    window.addEventListener('pointercancel', end);
+  }
+  grip('move', 'drag');
+  grip('resize', 'resize');
+  // Reads the board layout again, as Reload board layout in the menu does.
+  document.getElementById('reload').addEventListener('click', () => send('reload'));
+  document.getElementById('collapse').addEventListener('click', () => send('collapse'));
+  document.getElementById('more').addEventListener('click', () => send('menu'));
+  document.getElementById('close').addEventListener('click', () => send('close'));
+  document.addEventListener('contextmenu', (e) => e.preventDefault());
+
+  // Called by the app whenever the overlay collapses or expands.
+  window.setCollapsed = (collapsed) => {
+    const label = collapsed ? 'Expand overlay' : 'Collapse overlay';
+    const button = document.getElementById('collapse');
+    button.title = label;
+    button.setAttribute('aria-label', label);
+    document.getElementById('collapse-icon').setAttribute('d', collapsed ? 'M3 3h10v10H3z' : 'M3 12h10');
+    document.getElementById('resize').disabled = collapsed;
+    document.documentElement.dataset.collapsed = String(collapsed);
+  };
+  send('ready');
+</script>
+</body>
+</html>

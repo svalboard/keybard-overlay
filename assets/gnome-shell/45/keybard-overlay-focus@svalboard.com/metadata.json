@@ -1,0 +1,8 @@
+{
+  "uuid": "keybard-overlay-focus@svalboard.com",
+  "name": "Keybard Overlay Focus",
+  "description": "Lets Keybard Overlay see which app is in front, so a Svalboard's App Layers work on GNOME under Wayland.\n\nPrivacy: it shares the front window's app ID, title and process ID on your session bus while it is on. It reads no window contents and no keys, uses no network and stores nothing. Keybard Overlay sends the board only the ID of the rule that matches.",
+  "shell-version": ["45", "46", "47", "48", "49", "50", "51"],
+  "url": "https://github.com/svalboard/keybard",
+  "version": 1
+}

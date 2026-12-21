@@ -1,0 +1,163 @@
+# A macOS test build of Keybard Overlay: a universal app (Apple Silicon and Intel) in a .dmg,
+# ad-hoc signed, for a tester. It is not a release: nothing is published, and the app is
+# neither signed with a Developer ID nor notarized.
+#
+# Runs by hand, or when a tag named mac-test-<anything> is pushed. Never on an ordinary push.
+name: macOS test build
+
+on:
+  workflow_dispatch:
+    inputs:
+      keybard_repo:
+        description: The Keybard repository whose web build is bundled
+        default: svalboard/keybard
+      keybard_ref:
+        description: Its branch, tag or commit
+        default: test/overlay-applayers
+      app_version:
+        description: The app's version
+        default: 0.9.6-applayers1
+      release_tag:
+        description: The release tag the build is labeled with (empty for a development build)
+        default: ''
+  push:
+    tags: ['mac-test-*']
+
+permissions:
+  contents: read
+
+env:
+  KEYBARD_REPO: ${{ inputs.keybard_repo || 'svalboard/keybard' }}
+  # App Layers test build: Keybard feat/app-rules (#169) with the WebKit legends fix.
+  KEYBARD_REF: ${{ inputs.keybard_ref || 'test/overlay-applayers' }}
+  APP_VERSION: ${{ inputs.app_version || '0.9.6-applayers1' }}
+  RELEASE_TAG: ${{ inputs.release_tag || '' }}
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Keybard, for its web build
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.KEYBARD_REPO }}
+          ref: ${{ env.KEYBARD_REF }}
+          path: keybard-src
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Build Keybard and Keybard Paranoid
+        working-directory: keybard-src
+        run: |
+          npm ci --ignore-scripts
+          npm run build:svalboard
+          npm run build:paranoid
+
+      - name: Stage the files the app embeds
+        run: python3 scripts/stage.py --keybard keybard-src --test ${RELEASE_TAG:+--tag "$RELEASE_TAG"}
+
+      - name: Rust targets for a universal app
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+
+      - name: Tests on macOS
+        run: cargo test --workspace
+
+      - name: Lint on macOS (reported, not enforced yet)
+        continue-on-error: true
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: App Layers on macOS (the app in front; website rule scripts compile)
+        continue-on-error: true
+        run: |
+          set -x
+          cargo run -q -p keybard-overlay-platform --example probe_apps | tee app-layers.txt
+          cargo run -q -p keybard-overlay-platform --example probe_apps -- --scripts > scripts.tsv
+          while IFS=$'	' read -r browser script; do
+            if osacompile -o "$RUNNER_TEMP/s.scpt" -e "$script" 2>err.txt; then
+              echo "compiles: $browser" | tee -a app-layers.txt
+            else
+              echo "does not compile: $browser ($(head -c 200 err.txt))" | tee -a app-layers.txt
+            fi
+          done < scripts.tsv
+
+      - name: Build the universal app and the .dmg
+        run: |
+          npm ci
+          npx tauri build --target universal-apple-darwin --bundles app,dmg \
+            --config '{"version":"${{ env.APP_VERSION }}","bundle":{"createUpdaterArtifacts":false,"macOS":{"signingIdentity":"-"}}}'
+
+      - name: Check the bundle
+        run: |
+          set -euxo pipefail
+          BUNDLE=target/universal-apple-darwin/release/bundle
+          APP="$BUNDLE/macos/Keybard Overlay.app"
+          ls -la "$APP/Contents" "$APP/Contents/MacOS" "$BUNDLE/dmg"
+          lipo -archs "$APP/Contents/MacOS/keybard-overlay" | tee archs.txt
+          grep -q arm64 archs.txt && grep -q x86_64 archs.txt
+          plutil -p "$APP/Contents/Info.plist" | tee plist.txt
+          grep -q '"LSUIElement" => 1\|"LSUIElement" => true' plist.txt
+          grep -q 'NSAppleEventsUsageDescription' plist.txt
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          codesign -dv --verbose=2 "$APP" 2>&1 | tee codesign.txt
+          grep -q 'Signature=adhoc' codesign.txt
+          # Gatekeeper refuses an ad-hoc signature: that is what the tester sheet is for.
+          spctl -a -vv "$APP" || true
+          hdiutil verify "$BUNDLE"/dmg/*.dmg
+          shasum -a 256 "$BUNDLE"/dmg/*.dmg | tee SHA256SUMS.txt
+
+      - name: Start it once, without a board
+        continue-on-error: true
+        run: |
+          set -x
+          APP="target/universal-apple-darwin/release/bundle/macos/Keybard Overlay.app"
+          DATA="$RUNNER_TEMP/kbo-data"
+          "$APP/Contents/MacOS/keybard-overlay" --diagnose --only-serial none | tee diagnose.txt
+          "$APP/Contents/MacOS/keybard-overlay" --port 5391 --data-dir "$DATA" --only-serial none \
+            --no-open --offscreen --demo-pointing --exit-after 60 > smoke.log 2>&1 &
+          for i in $(seq 1 40); do curl -sf http://127.0.0.1:5391/api/host/bootstrap > bootstrap.json && break; sleep 0.5; done
+          cat bootstrap.json; echo
+          sleep 8
+          curl -s "http://127.0.0.1:5391/api/host/state" | tee state.json | head -c 1500; echo
+          curl -s -o /dev/null -w 'github.io origin: %{http_code}\n' -H 'Origin: https://svalboard.github.io' http://127.0.0.1:5391/api/host/state | tee origin.txt
+          curl -s -o /dev/null -w 'keybard origin: %{http_code}\n' -H 'Origin: https://keybard.svalboard.com' http://127.0.0.1:5391/api/host/state | tee -a origin.txt
+          # The overlay page in WebKit: every legend must be painted inside its key.
+          python3 -m pip install --quiet --break-system-packages playwright pillow
+          python3 -m playwright install webkit
+          python3 tests/webkit/check_legends.py --url 'http://127.0.0.1:5391/?hostOverlay=1' --shot webkit-legends.png | tee webkit-result.txt
+          grep -q 'alive' smoke.log || true
+          wait || true
+          cat smoke.log
+          # A crash leaves its report here: keep it with the artifact.
+          mkdir -p crash-reports
+          cp ~/Library/Logs/DiagnosticReports/keybard-overlay* crash-reports/ 2>/dev/null || true
+          ls crash-reports
+          tail -1 webkit-result.txt | grep -q '^PASS'
+          grep -q 'overlay page loaded' smoke.log && echo "SMOKE: the overlay page loaded" | tee smoke-result.txt
+          grep -q 'boards released' smoke.log && echo "SMOKE: clean exit" | tee -a smoke-result.txt
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: keybard-overlay-macos-test
+          if-no-files-found: warn
+          path: |
+            target/universal-apple-darwin/release/bundle/dmg/*.dmg
+            SHA256SUMS.txt
+            archs.txt
+            plist.txt
+            codesign.txt
+            diagnose.txt
+            smoke.log
+            smoke-result.txt
+            webkit-result.txt
+            webkit-legends.png
+            bootstrap.json
+            state.json
+            origin.txt
+            app-layers.txt
+            crash-reports/

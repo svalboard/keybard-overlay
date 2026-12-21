@@ -1,0 +1,7 @@
+/target
+/dist/
+/web/
+/web-paranoid/
+node_modules/
+/gen/
+__pycache__/

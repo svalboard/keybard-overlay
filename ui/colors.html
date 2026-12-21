@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src ipc: http://ipc.localhost">
+<title>Overlay colors</title>
+<style>
+  :root { --bg: #f6f7f9; --fg: #1d2125; --muted: #4d5560; --line: #7b838c; --field: #ffffff; --accent: #0a6e58; color-scheme: light; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #1f2126; --fg: #e8eaed; --muted: #b4bbc4; --line: #8a919a; --field: #2b2e33; --accent: #6fe0c4; color-scheme: dark; }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.4 "Segoe UI", system-ui, sans-serif; user-select: none; }
+  main { padding: 14px; display: grid; grid-template-columns: auto 28px 1fr 40px; gap: 8px 10px; align-items: center; }
+  input[type=color] { width: 28px; height: 22px; padding: 0; border: 1px solid var(--line); border-radius: 3px; background: none; }
+  input[type=range] { width: 100%; min-width: 120px; accent-color: var(--accent); }
+  main > span { white-space: nowrap; }
+  output { text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .wide { grid-column: 2 / -1; display: flex; gap: 2px; }
+  .full { grid-column: 1 / -1; }
+  button { font: inherit; color: var(--fg); background: var(--field); border: 1px solid var(--line); border-radius: 4px; padding: 3px 0; }
+  .wide button { width: 30px; }
+  .wide button[aria-pressed=true] { background: var(--accent); color: var(--bg); border-color: var(--accent); font-weight: 600; }
+  #reset { width: 100%; padding: 5px 0; }
+  label.full { display: flex; gap: 8px; align-items: center; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+</style>
+</head>
+<body>
+<main id="panel"></main>
+<script>
+  const invoke = (name, args) => window.__TAURI_INTERNALS__.invoke(name, args);
+  // (appearance key, label, opacity key or null)
+  const ROWS = [['fill', 'Key fill', 'fillAlpha'], ['outline', 'Outline', 'outlineAlpha'], ['legend', 'Legend', 'legendAlpha'],
+    ['changed', 'Layer change', null], ['pressed', 'Held keys', null]];
+  let appearance = null, defaults = null;
+  const panel = document.getElementById('panel');
+  const el = (tag, props = {}, text) => { const e = Object.assign(document.createElement(tag), props); if (text !== undefined) e.textContent = text; return e; };
+
+  // Every change applies at once; the overlay redraws live.
+  function change(fields) {
+    if (!appearance || Object.entries(fields).every(([k, v]) => appearance[k] === v)) return;
+    appearance = { ...appearance, ...fields };
+    show();
+    invoke('colors_set', { appearance }).catch(() => {});
+  }
+
+  for (const [key, label, alpha] of ROWS) {
+    panel.append(el('span', {}, label));
+    const swatch = el('input', { type: 'color', id: key, title: label + ' color' });
+    swatch.setAttribute('aria-label', label + ' color');
+    swatch.addEventListener('input', () => change({ [key]: swatch.value }));
+    panel.append(swatch);
+    if (alpha) {
+      const slider = el('input', { type: 'range', id: alpha, min: 0, max: 10, step: 1 });
+      slider.setAttribute('aria-label', label + ' opacity');
+      slider.addEventListener('input', () => change({ [alpha]: Number(slider.value) * 10 }));
+      panel.append(slider, el('output', { id: alpha + '-readout' }));
+    } else {
+      panel.append(el('span'), el('span'));
+    }
+  }
+  panel.append(el('span', {}, 'Outline width'));
+  const widths = el('div', { className: 'wide' });
+  for (let width = 0; width < 5; width++) {
+    const button = el('button', { type: 'button', title: width ? width + ' px' : 'No outline' }, String(width));
+    button.dataset.width = width;
+    button.addEventListener('click', () => change({ width }));
+    widths.append(button);
+  }
+  panel.append(widths);
+  const halo = el('input', { type: 'checkbox', id: 'halo' });
+  halo.addEventListener('change', () => change({ halo: halo.checked }));
+  const haloLabel = el('label', { className: 'full', title: 'A contrasting shadow around legends and key outlines, readable on any background' });
+  haloLabel.append(halo, el('span', {}, 'Outline shadow'));
+  panel.append(haloLabel);
+  const reset = el('button', { type: 'button', id: 'reset', className: 'full' }, 'Reset to default look');
+  reset.addEventListener('click', () => { if (defaults) change({ ...defaults }); });
+  panel.append(reset);
+
+  // Show the current settings, however they changed, without echoing them back.
+  function show() {
+    if (!appearance) return;
+    for (const [key, , alpha] of ROWS) {
+      document.getElementById(key).value = appearance[key].toLowerCase();
+      if (alpha) {
+        document.getElementById(alpha).value = Math.round(appearance[alpha] / 10);
+        document.getElementById(alpha + '-readout').textContent = appearance[alpha] + '%';
+      }
+    }
+    for (const button of widths.children) button.setAttribute('aria-pressed', String(Number(button.dataset.width) === appearance.width));
+    halo.checked = appearance.halo;
+  }
+  // Called by the app when the look changes elsewhere (a menu, Keybard).
+  window.showAppearance = (value) => { appearance = value; show(); };
+  invoke('colors_get').then((value) => { appearance = value.appearance; defaults = value.defaults; show(); document.documentElement.dataset.ready = 'true'; });
+</script>
+</body>
+</html>

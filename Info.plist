@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- A menu bar app: no Dock icon, no app menu. Merged into the bundle's Info.plist. -->
+	<key>LSUIElement</key>
+	<true/>
+	<!-- App Layers website rules ask the browser in front for its tab's address (Apple Events).
+	     macOS shows this when it asks the person, once per browser. -->
+	<key>NSAppleEventsUsageDescription</key>
+	<string>App Layers reads which website is in front so your Svalboard can switch layers for it. Nothing is sent online.</string>
+</dict>
+</plist>
